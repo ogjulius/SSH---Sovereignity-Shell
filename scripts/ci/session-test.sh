@@ -17,7 +17,7 @@ export LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/ssh-shell
 PASS=0; FAIL=0
 check() { local n=$1; shift; if "$@" >>"$OUT/checks.log" 2>&1; then PASS=$((PASS+1)); echo "PASS  $n"; else FAIL=$((FAIL+1)); echo "FAIL  $n"; fi; }
-qs_count() { pgrep -fc "^qs -n -p /usr/share/ssh-shell" || true; }
+qs_count() { pgrep -fc "qs -n -p .*share/ssh-shell" || true; }
 trap 'pkill -P $$ 2>/dev/null; sleep 0.5; pkill -9 -P $$ 2>/dev/null; true' EXIT
 
 check "session file installed"           test -f /usr/share/wayland-sessions/ssh-niri.desktop
@@ -48,6 +48,15 @@ SESSION_PID=$!
 for _ in $(seq 150); do NIRI_SOCKET=$(ls "$XDG_RUNTIME_DIR"/niri.*.sock 2>/dev/null | head -1); [ -n "$NIRI_SOCKET" ] && break; sleep 0.2; done
 export NIRI_SOCKET
 check "niri started from the session"    test -n "$NIRI_SOCKET"
+# SSH runs inside the nested niri, and `ssh-shell` IPC only sees instances on
+# the current Wayland display, so talk to the nested one and not to host sway.
+for _ in $(seq 50); do
+    NESTED=$(ls -t "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | grep -vx wayland-1 | head -1)
+    [ -n "$NESTED" ] && break; sleep 0.2
+done
+check "nested niri exposed a Wayland socket" test -n "${NESTED:-}"
+export WAYLAND_DISPLAY=$NESTED
+echo "   host=wayland-1 nested=${NESTED:-none}"
 for _ in $(seq 150); do ssh-shell status 2>/dev/null | grep -q '"compositor":"niri"' && break; sleep 0.2; done
 ssh-shell status > "$OUT/status.json" 2>&1
 check "SSH started by itself"            grep -q '"compositor":"niri"' "$OUT/status.json"
@@ -61,7 +70,7 @@ check "user's niri config untouched"     test "$(sha256sum "$HOME/.config/niri/c
 check "a second start is refused"        sh -c 'timeout 15 ssh-shell 2>&1 | grep -q "already running"'
 check "still exactly one SSH instance"   test "$(qs_count)" = 1
 
-pkill -9 -f "^qs -n -p /usr/share/ssh-shell"
+pkill -9 -f "qs -n -p .*share/ssh-shell"
 for _ in $(seq 40); do [ "$(qs_count)" = 1 ] && break; sleep 0.25; done
 check "SSH restarted after a crash"      test "$(qs_count)" = 1
 check "crash recorded in shell.log"      grep -q "exited with status" "$STATE/shell.log"

@@ -11,11 +11,33 @@ LIVE=${2:-}
 PASS=0; FAIL=0
 check() { local n=$1; shift; if "$@" >>"$OUT/checks.log" 2>&1; then PASS=$((PASS+1)); echo "PASS  $n"; else FAIL=$((FAIL+1)); echo "FAIL  $n"; fi; }
 CFG=$HOME/.config/ssh-shell/config.json
+TIMEOUT=${SSH_E2E_TIMEOUT:-600}
+# A login session always provides these; the workflow starts us from env -i.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+export LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
 cd "$REPO"
 
+# A hung installer must fail the job in minutes, not sit until the 6h GitHub
+# Actions ceiling. On timeout, dump what was still running.
+diagnose() {
+    echo "── TIMED OUT after ${TIMEOUT}s: $1"
+    ps -efH 2>/dev/null | tail -40
+    echo "── tail of installer UI log"
+    tail -40 "$HOME"/.local/state/ssh-shell/install-*.log 2>/dev/null
+}
+run_installer() {
+    local label=$1; shift
+    timeout -k 10 "$TIMEOUT" ./install.sh "$@"
+    local rc=$?
+    [ $rc -eq 124 ] && diagnose "$label" >&2
+    return $rc
+}
+
 echo "── install"
-./install.sh --yes --plain --compositor=niri --profile=standard --terminal=foot --theme=ember-night 2>&1 | tee "$OUT/install.log"
+run_installer install --yes --plain --compositor=niri --profile=standard --terminal=foot --theme=ember-night 2>&1 | tee "$OUT/install.log"
 rc=${PIPESTATUS[0]}
+if [ "$rc" = 124 ]; then echo "── installer hung; aborting"; exit 1; fi
 check "installer exits 0"                 test "$rc" = 0
 check "installer shows completion"        grep -q "INSTALLATION COMPLETE" "$OUT/install.log"
 check "installer never rebooted"          grep -q "unattended mode never reboots" "$OUT/install.log"
@@ -36,21 +58,24 @@ check "login shell unchanged"             test "$(getent passwd "$(id -un)" | cu
 
 echo "── reinstall (settings must be kept)"
 echo '{ "appearance": { "accent": "cobalt" } }' > "$CFG"
-./install.sh --yes --plain --compositor=niri --profile=minimal --terminal=foot > "$OUT/reinstall.log" 2>&1
-check "reinstall exits 0"                 test $? = 0
+run_installer reinstall --yes --plain --compositor=niri --profile=minimal --terminal=foot > "$OUT/reinstall.log" 2>&1
+rc=$?
+check "reinstall exits 0"                 test "$rc" = 0
 check "existing settings kept"            grep -q cobalt "$CFG"
 
 if [ "$LIVE" = session ]; then
     echo "── live session"
     # Unprivileged containers cannot exec binaries with file capabilities.
     for b in /usr/bin/sway /usr/bin/niri; do sudo setcap -r "$b" 2>/dev/null || true; done
-    "$REPO/scripts/ci/session-test.sh" "$OUT/session"
-    check "installed niri session test"   test $? = 0
+    timeout -k 10 "$TIMEOUT" "$REPO/scripts/ci/session-test.sh" "$OUT/session"
+    rc=$?
+    check "installed niri session test"   test "$rc" = 0
 fi
 
 echo "── uninstall"
-./install.sh --uninstall --yes --plain > "$OUT/uninstall.log" 2>&1
-check "uninstall exits 0"                 test $? = 0
+run_installer uninstall --uninstall --yes --plain > "$OUT/uninstall.log" 2>&1
+rc=$?
+check "uninstall exits 0"                 test "$rc" = 0
 check "ssh-shell removed"                 test ! -e /usr/bin/ssh-shell
 check "ssh-session removed"               test ! -e /usr/bin/ssh-session
 check "SSH sessions removed"              test ! -e /usr/share/wayland-sessions/ssh-niri.desktop

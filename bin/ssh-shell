@@ -86,8 +86,14 @@ doctor() {
 check_config() { # validates with SSH's own schema, headless
     f=${1:-${SSH_SHELL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ssh-shell/config.json}}
     [ -f "$f" ] || { echo "no such file: $f"; return 1; }
-    out=$(SSH_SHELL_CONFIG=$f QT_QPA_PLATFORM=offscreen timeout -k 3 20 qs -p "$dir/check-config.qml" </dev/null 2>&1 \
-          | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/.*\(SSH-CHECK .*\)/\1/p')
+    # Capture through a file, not a pipe: `qs` spawns a quickshell child that
+    # can outlive the timeout, and an orphan holding the write end of a pipe
+    # would block this command substitution forever.
+    tmp=$(mktemp "${TMPDIR:-/tmp}/ssh-check-config.XXXXXX") || return 1
+    SSH_SHELL_CONFIG=$f QT_QPA_PLATFORM=offscreen timeout -k 3 20 \
+        qs -p "$dir/check-config.qml" </dev/null >"$tmp" 2>&1
+    out=$(sed 's/\x1b\[[0-9;]*m//g' "$tmp" | sed -n 's/.*\(SSH-CHECK .*\)/\1/p')
+    rm -f "$tmp"
     case $out in
         *"SSH-CHECK OK"*) return 0 ;;
         "") echo "could not run the configuration check"; return 1 ;;
