@@ -12,6 +12,10 @@ PASS=0; FAIL=0
 check() { local n=$1; shift; if "$@" >>"$OUT/checks.log" 2>&1; then PASS=$((PASS+1)); echo "PASS  $n"; else FAIL=$((FAIL+1)); echo "FAIL  $n"; fi; }
 CFG=$HOME/.config/ssh-shell/config.json
 TIMEOUT=${SSH_E2E_TIMEOUT:-600}
+# A login session always provides these; the workflow starts us from env -i.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+export LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
 cd "$REPO"
 
 # A hung installer must fail the job in minutes, not sit until the 6h GitHub
@@ -33,6 +37,7 @@ run_installer() {
 echo "── install"
 run_installer install --yes --plain --compositor=niri --profile=standard --terminal=foot --theme=ember-night 2>&1 | tee "$OUT/install.log"
 rc=${PIPESTATUS[0]}
+if [ "$rc" = 124 ]; then echo "── installer hung; aborting"; exit 1; fi
 check "installer exits 0"                 test "$rc" = 0
 check "installer shows completion"        grep -q "INSTALLATION COMPLETE" "$OUT/install.log"
 check "installer never rebooted"          grep -q "unattended mode never reboots" "$OUT/install.log"
@@ -49,6 +54,19 @@ check "config valid (SSH schema)"         ssh-shell check-config "$CFG"
 check "doctor passes"                     ssh-shell doctor
 check "installer state recorded"          test -f "$HOME/.local/state/ssh-shell/installer.state"
 check "log written"                       sh -c 'ls "$HOME"/.local/state/ssh-shell/install-*.log'
+# Diagnostics only (never an assertion): raw quickshell output for the schema
+# check, so a headless-Qt problem is visible in the uploaded artifact.
+echo "── quickshell sanity (diagnostic)"
+{
+    echo "qs: $(command -v qs 2>&1)"
+    echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unset}"
+    QT_QPA_PLATFORM=offscreen timeout -k 3 30 qs --version 2>&1; echo "qs --version rc=$?"
+    SSH_SHELL_CONFIG="$CFG" QT_QPA_PLATFORM=offscreen timeout -k 3 30 \
+        qs -p /usr/share/ssh-shell/check-config.qml </dev/null 2>&1
+    echo "qs check-config rc=$?"
+} > "$OUT/qs-diag.log" 2>&1
+sed 's/^/  /' "$OUT/qs-diag.log"
+
 check "login shell unchanged"             test "$(getent passwd "$(id -un)" | cut -d: -f7)" = "${EXPECT_SHELL:-/bin/bash}"
 
 echo "── reinstall (settings must be kept)"

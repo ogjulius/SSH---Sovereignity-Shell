@@ -27,7 +27,7 @@ jobs:
         run: |
           chown -R tester: .
           sudo -u tester env -i HOME=/home/tester PATH=/usr/bin:/bin TERM=dumb \
-            ./scripts/ci/installer-e2e.sh e2e-arch session
+            dbus-run-session -- ./scripts/ci/installer-e2e.sh e2e-arch session
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: installer-arch, path: e2e-arch/, if-no-files-found: warn }
@@ -48,7 +48,7 @@ jobs:
         run: |
           chown -R tester: .
           sudo -u tester env -i HOME=/home/tester PATH=/usr/bin:/bin TERM=dumb \
-            ./scripts/ci/installer-e2e.sh e2e-fedora session
+            dbus-run-session -- ./scripts/ci/installer-e2e.sh e2e-fedora session
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: installer-fedora, path: e2e-fedora/, if-no-files-found: warn }
@@ -70,7 +70,7 @@ jobs:
         run: |
           chown -R tester: .
           sudo -u tester env -i HOME=/home/tester PATH=/usr/bin:/bin TERM=dumb \
-            ./scripts/ci/installer-e2e.sh e2e-void session
+            dbus-run-session -- ./scripts/ci/installer-e2e.sh e2e-void session
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: installer-void, path: e2e-void/, if-no-files-found: warn }
@@ -118,11 +118,12 @@ jobs:
             # depend on the internal sessionData attribute set.
             sessions = lib.concatMap (p: p.providedSessions) dm.sessionPackages;
             niri = sys.config.programs.niri.enable;
-            # Store path of the merged sessions directory, built in the next step.
-            desktops = dm.sessionData.desktops.outPath;
+            # The merged sessions directory, built in the next step.
+            desktops = dm.sessionData.desktops;
           }
           EOF
-          nix eval --impure --json --file /tmp/eval.nix | tee /tmp/eval.json
+          nix eval --impure --json --file /tmp/eval.nix \
+            --apply 'x: { inherit (x) sessions niri; }' | tee /tmp/eval.json
           grep -q '"ssh-niri"' /tmp/eval.json
           grep -q '"niri":true' /tmp/eval.json
       - name: The display manager really receives an ssh-niri session file
@@ -131,10 +132,10 @@ jobs:
           # nixpkgs' own builder fails if a name in providedSessions has no
           # matching .desktop file, and the result is the exact directory a
           # display manager scans.
-          desktops=$(nix eval --impure --raw --file /tmp/eval.nix --apply 'x: x.desktops')
-          nix build --impure --no-link "$desktops"
-          test -f "$desktops/share/wayland-sessions/ssh-niri.desktop"
-          grep -q "^Exec=/nix/store/.*/bin/ssh-session niri$" "$desktops/share/wayland-sessions/ssh-niri.desktop"
+          nix build --impure --file /tmp/eval.nix desktops --out-link /tmp/desktops
+          ls -R /tmp/desktops/share
+          test -f /tmp/desktops/share/wayland-sessions/ssh-niri.desktop
+          grep -q "^Exec=/nix/store/.*/bin/ssh-session niri$" /tmp/desktops/share/wayland-sessions/ssh-niri.desktop
       - name: Package ships both session files with store paths
         run: |
           nix build .#default
