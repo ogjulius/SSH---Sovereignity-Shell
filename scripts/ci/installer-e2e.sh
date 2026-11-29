@@ -54,19 +54,6 @@ check "config valid (SSH schema)"         ssh-shell check-config "$CFG"
 check "doctor passes"                     ssh-shell doctor
 check "installer state recorded"          test -f "$HOME/.local/state/ssh-shell/installer.state"
 check "log written"                       sh -c 'ls "$HOME"/.local/state/ssh-shell/install-*.log'
-# Diagnostics only (never an assertion): raw quickshell output for the schema
-# check, so a headless-Qt problem is visible in the uploaded artifact.
-echo "── quickshell sanity (diagnostic)"
-{
-    echo "qs: $(command -v qs 2>&1)"
-    echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unset}"
-    QT_QPA_PLATFORM=offscreen timeout -k 3 30 qs --version 2>&1; echo "qs --version rc=$?"
-    SSH_SHELL_CONFIG="$CFG" QT_QPA_PLATFORM=offscreen timeout -k 3 30 \
-        qs -p /usr/share/ssh-shell/check-config.qml </dev/null 2>&1
-    echo "qs check-config rc=$?"
-} > "$OUT/qs-diag.log" 2>&1
-sed 's/^/  /' "$OUT/qs-diag.log"
-
 check "login shell unchanged"             test "$(getent passwd "$(id -un)" | cut -d: -f7)" = "${EXPECT_SHELL:-/bin/bash}"
 
 echo "── reinstall (settings must be kept)"
