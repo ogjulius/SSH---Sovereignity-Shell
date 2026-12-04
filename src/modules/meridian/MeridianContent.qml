@@ -98,6 +98,8 @@ Item {
         }
         Rule { visible: !bar.pills; vertical: true; Layout.fillHeight: true; Layout.topMargin: 8; Layout.bottomMargin: 8 }
 
+        KeysHint { Layout.fillHeight: true }
+
         // ── Instruments ───────────────────────────────────────────────
         BarZone {
             pill: bar.pills
